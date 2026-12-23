@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <title>AS & CLAIM 주간 스케줄 (2026)</title>
+    <title>AS & CLAIM 주간 스케줄</title>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
     <style>
         * {
@@ -1439,21 +1439,28 @@
             }
         }
 
-        // 날짜로부터 주차 계산 (YYYY년 N주 형식)
+        // 날짜로부터 ISO 8601 주차 계산 → "YYYY-Www" (예: 2026-W53)
+        // 월요일 시작, 목요일이 속한 연도를 그 주의 연도로 본다. 연도를 포함해야 다른 해의 같은 주차와 섞이지 않는다.
         function getWeekFromDate(dateStr) {
-            const date = new Date(dateStr);
-            const year = date.getFullYear();
-            
-            // 해당 연도의 1월 1일
-            const yearStart = new Date(year, 0, 1);
-            
-            // 1월 1일부터 해당 날짜까지의 일수
-            const daysDiff = Math.floor((date - yearStart) / (24 * 60 * 60 * 1000));
-            
-            // 주차 계산 (1월 1일이 속한 주를 1주로)
-            const weekNumber = Math.ceil((daysDiff + yearStart.getDay() + 1) / 7);
-            
-            return `${weekNumber}주`;
+            const m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(String(dateStr || ''));
+            if (!m) return '';
+
+            // 시간대 영향을 받지 않도록 UTC 날짜로만 계산
+            const thursday = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+            thursday.setUTCDate(thursday.getUTCDate() + 4 - (thursday.getUTCDay() || 7));
+
+            const isoYear = thursday.getUTCFullYear();
+            const daysDiff = (thursday - Date.UTC(isoYear, 0, 1)) / (24 * 60 * 60 * 1000);
+            const weekNumber = Math.floor(daysDiff / 7) + 1;
+
+            return `${isoYear}-W${String(weekNumber).padStart(2, '0')}`;
+        }
+
+        // 주차 키("2026-W53")를 화면 표기("53주" / "2026년 53주")로 변환
+        function formatWeek(week, withYear) {
+            const m = /^(\d{4})-W(\d{2})$/.exec(week || '');
+            if (!m) return week || '';
+            return (withYear ? `${m[1]}년 ` : '') + `${Number(m[2])}주`;
         }
 
         // Excel 데이터 처리 및 변환
@@ -1669,11 +1676,11 @@
             return closestWeek;
         }
 
-        // 데이터에서 주차 목록 추출 (숫자 순 정렬, NaN 등 비정상값 제외)
+        // 데이터에서 주차 목록 추출 (연도·주차 순 정렬, 날짜가 없는 항목 제외)
         function extractWeeks(data) {
             return [...new Set(data.map(s => s.주))]
-                .filter(w => w && /^\d+주$/.test(String(w).trim()))
-                .sort((a, b) => parseInt(a) - parseInt(b));
+                .filter(w => w)
+                .sort();
         }
 
         // 데이터에서 담당자 목록 추출
@@ -1697,12 +1704,12 @@
         }
 
         // 선택값을 유지하면서 select 옵션 업데이트
-        function updateSelectOptions(selectEl, items, prevValue) {
+        function updateSelectOptions(selectEl, items, prevValue, toLabel = item => item) {
             while (selectEl.options.length > 1) selectEl.remove(1);
             items.forEach(item => {
                 const opt = document.createElement('option');
                 opt.value = item;
-                opt.textContent = item;
+                opt.textContent = toLabel(item);
                 selectEl.appendChild(opt);
             });
             selectEl.value = items.includes(prevValue) ? prevValue : '';
@@ -1743,7 +1750,7 @@
                 return wOk && mOk;
             });
 
-            updateSelectOptions(weekEl,    extractWeeks(forWeek),       selWeek);
+            updateSelectOptions(weekEl,    extractWeeks(forWeek),       selWeek, w => formatWeek(w, true));
             updateSelectOptions(managerEl, extractManagers(forManager), selManager);
             updateSelectOptions(vendorEl,  extractVendors(forVendor),   selVendor);
         }
@@ -1797,10 +1804,8 @@
                 weekFilter.remove(1);
             }
             
-            // 주차 목록 추출 및 정렬 (숫자 형식만, 순차 정렬)
-            const weeks = [...new Set(allSchedules.map(s => s.주))]
-                .filter(w => w && /^\d+주$/.test(String(w).trim()))
-                .sort((a, b) => parseInt(a) - parseInt(b));
+            // 주차 목록 추출 및 정렬 (연도·주차 순)
+            const weeks = extractWeeks(allSchedules);
             
             console.log('=== 주차 필터 업데이트 ===');
             console.log('전체 주차 목록:', weeks);
@@ -1808,7 +1813,7 @@
             weeks.forEach(week => {
                 const option = document.createElement('option');
                 option.value = week;
-                option.textContent = week;
+                option.textContent = formatWeek(week, true);
                 weekFilter.appendChild(option);
             });
 
@@ -1885,7 +1890,7 @@
             // 플로팅 전주/차주 위젯 라벨 갱신
             const floatLabel = document.getElementById('floatingWeekLabel');
             if (floatLabel) {
-                floatLabel.textContent = weekFilter || currentWeek || '-';
+                floatLabel.textContent = formatWeek(weekFilter || currentWeek) || '-';
             }
 
             // 카드보기 여부에 따라 "전체보기" 바로가기 버튼 표시 상태 동기화
@@ -1898,7 +1903,7 @@
                     const dates = weekSchedules.map(s => new Date(s.일자));
                     const minDate = new Date(Math.min(...dates));
                     const maxDate = new Date(Math.max(...dates));
-                    document.getElementById('weekTitle').textContent = `${weekFilter} 스케줄`;
+                    document.getElementById('weekTitle').textContent = `${formatWeek(weekFilter)} 스케줄`;
                     document.getElementById('weekRange').textContent = 
                         `${formatDate(minDate.toISOString())} ~ ${formatDate(maxDate.toISOString())}`;
                 }
@@ -2013,9 +2018,8 @@
             // 해당 주의 월요일 계산 후 7일(월~일) 생성
             const firstDate = new Date(weekAllDates[0] + 'T00:00:00');
             const dow = firstDate.getDay(); // 0=일 ... 6=토
-            // 일요일(0)은 해당 주의 '첫째 날'이므로 다음날(+1)이 월요일,
-            // 월~토(1~6)는 (dow-1)일 전이 월요일
-            const mondayOffset = dow === 0 ? -1 : dow - 1;
+            // ISO 8601 기준: 월요일이 첫째 날, 일요일(0)은 그 주의 마지막 날
+            const mondayOffset = dow === 0 ? 6 : dow - 1;
             const monday = new Date(firstDate);
             monday.setDate(monday.getDate() - mondayOffset);
 
@@ -2301,7 +2305,7 @@
                     <div class="card-header">
                         <div class="card-date">
                             <div class="date-main">${formatDate(schedule.일자)}</div>
-                            <div class="date-week">${schedule.주}</div>
+                            <div class="date-week">${formatWeek(schedule.주)}</div>
                         </div>
                         <div class="card-badges">
                             ${구분Badge}
